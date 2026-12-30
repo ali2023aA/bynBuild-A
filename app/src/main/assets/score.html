@@ -1,0 +1,98 @@
+<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;background:transparent;overflow:hidden;font-family:sans-serif}
+#board{--a:#1d4ed8;--b:#7dd3fc;--body:#f4efe2;--ink:#111;--clock:#0b0b10;
+  width:600px;height:92px;display:flex;direction:ltr;transform-origin:0 0;position:relative;opacity:0;transition:opacity .5s}
+#board.on{opacity:1}
+#main{width:480px;direction:rtl;background:var(--body);color:var(--ink)}
+#top{display:flex;height:26px;font-size:15px;font-weight:700;line-height:26px;text-align:center}
+#league{flex:1;background:var(--b);color:#08111f}#period{flex:1;background:var(--a);color:#fff}
+#row{display:flex;align-items:center;height:66px;padding:0 6px;gap:5px}
+.logo{width:38px;height:38px;object-fit:contain}
+.name{flex:1;text-align:center;font-size:21px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.score{font-size:46px;font-weight:900;min-width:28px;text-align:center}
+.score.pop{animation:pop 1s ease 3}
+#clock{width:120px;background:var(--clock);color:#fff;display:flex;align-items:center;justify-content:center;
+  font-size:32px;font-weight:800;font-variant-numeric:tabular-nums}
+#goal{position:absolute;inset:0;background:linear-gradient(90deg,var(--a),var(--g,#e11d48));color:#fff;font-size:44px;font-weight:900;
+  display:flex;align-items:center;justify-content:center;direction:rtl;clip-path:inset(0 0 0 100%);transition:clip-path .6s cubic-bezier(.7,0,.2,1)}
+#goal.show{clip-path:inset(0)}
+@keyframes pop{50%{transform:scale(1.35)}}
+/* قالب لكل دوري */
+.esp-1{--a:#b91c1c!important;--b:#fbbf24!important;--body:#fff!important;border-radius:14px;overflow:hidden}
+.ita-1{--a:#0369a1!important;--b:#22d3ee!important;--body:#06173a!important;--ink:#fff!important;--clock:#020817!important}
+.ger-1{--a:#d20515!important;--b:#fff!important;--body:#18181b!important;--ink:#fff!important}
+.fra-1{--a:#111827!important;--b:#d9f99d!important;--body:#fff!important;border-radius:4px 24px;overflow:hidden}
+.uefa-champions{--a:#1e1b8f!important;--b:#c7d2fe!important;--body:#0a0f4d!important;--ink:#fff!important;--clock:#05082b!important;border-radius:46px;overflow:hidden}
+.uefa-europa{--a:#c2410c!important;--b:#fdba74!important;--body:#111!important;--ink:#fff!important}
+.ksa-1{--a:#065f46!important;--b:#a7f3d0!important;--body:#f0fdf4!important;border-radius:10px;overflow:hidden}
+</style></head><body>
+<div id="board">
+  <div id="main">
+    <div id="top"><div id="league"></div><div id="period">جارٍ التحميل</div></div>
+    <div id="row">
+      <img class="logo" id="hl"><div class="name" id="hn"></div><div class="score" id="hs">0</div>
+      <span>-</span>
+      <div class="score" id="as">0</div><div class="name" id="an"></div><img class="logo" id="al">
+    </div>
+  </div>
+  <div id="clock">--:--</div>
+  <div id="goal"></div>
+</div>
+<script src="common.js"></script>
+<script>
+const cfg = config(), $ = id => document.getElementById(id);
+$('board').style.transform = `scale(${cfg.scale})`;
+$('board').classList.add(cfg.league.replace('.', '-'));
+$('league').textContent = LEAGUES[cfg.league] || '';
+let shown = null, base = 0, since = Date.now();
+
+const elapsed = () => base + (shown && isTicking(shown) ? (Date.now() - since) / 1000 : 0);
+function tick() {
+  if (!shown) return;
+  if (shown.state === 'pre') {
+    $('clock').textContent = new Date(shown.date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return;
+  }
+  const t = Math.floor(elapsed());
+  $('clock').textContent = String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+}
+
+function render(m) {
+  // keep the local clock unless the server is ahead or far off
+  const local = elapsed();
+  const reset = !shown || shown.status !== m.status || m.clock > local || local - m.clock > 75;
+  base = reset ? m.clock : local; since = Date.now();
+  const scorer = shown && ['home', 'away'].find(s => +m[s].score > +shown[s].score);
+  shown = m;
+  $('period').textContent = periodName(m);
+  $('hn').textContent = m.home.name; $('an').textContent = m.away.name;
+  $('hl').src = m.home.logo; $('al').src = m.away.logo;
+  $('hs').textContent = m.home.score; $('as').textContent = m.away.score;
+  $('board').classList.add('on');
+  if (scorer) {
+    $('goal').textContent = 'هــــدف!  ' + m[scorer].name;
+    $('goal').style.setProperty('--g', m[scorer].color);
+    $('goal').classList.add('show');
+    setTimeout(() => {
+      $('goal').classList.remove('show');
+      const s = $(scorer === 'home' ? 'hs' : 'as');
+      s.classList.remove('pop'); void s.offsetWidth; s.classList.add('pop');
+    }, 5000);
+  }
+  tick();
+}
+
+async function poll() {
+  try {
+    const m = (await scoreboard(cfg.league)).find(x => x.id === cfg.eventId);
+    // delay the data so it matches a late stream and does not spoil goals
+    if (m && !shown) render({ ...m, clock: Math.max(0, m.clock - (isTicking(m) ? cfg.delay : 0)) });
+    else if (m) setTimeout(() => render(m), cfg.delay * 1000);
+  } catch (e) { if (!shown) { $('period').textContent = 'لا يوجد اتصال'; $('board').classList.add('on'); } }
+  setTimeout(poll, 10000);
+}
+setInterval(tick, 500);
+poll();
+</script></body></html>

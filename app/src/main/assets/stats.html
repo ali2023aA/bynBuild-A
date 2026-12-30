@@ -1,0 +1,65 @@
+<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;background:transparent;overflow:hidden;font-family:sans-serif;color:#fff}
+#wrap{width:360px;height:200px;transform-origin:0 0;position:absolute;left:0;top:0}
+#card{background:rgba(10,10,16,.93);border-top:3px solid #3b82f6;padding:8px 12px;transform:translateX(-110%);transition:transform .7s cubic-bezier(.2,.8,.2,1)}
+#card.show{transform:none}
+.head{display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:16px}
+.head img{width:28px;height:28px;object-fit:contain}
+.res{background:#fff;color:#111;padding:1px 14px;direction:ltr}
+#time{text-align:center;color:#93c5fd;font-size:12px}
+.lbl{display:flex;justify-content:space-between;font-size:14px;margin-top:6px}
+.bar{display:flex;height:4px;background:#2563eb}
+.bar i{background:#fff;transition:width 1s}
+</style></head><body>
+<div id="wrap"><div id="card"></div></div>
+<script src="common.js"></script>
+<script>
+const cfg = config(), card = document.getElementById('card');
+document.getElementById('wrap').style.transform = `scale(${cfg.scale})`;
+const ROWS = [['possessionPct','الاستحواذ','%'],['totalShots','التسديدات',''],['foulsCommitted','المخالفات',''],['offsides','التسلل','']];
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let turn = 0;
+
+async function build() {
+  const all = await scoreboard(cfg.league);
+  // the chosen match first, then the other matches being played now
+  const list = all.filter(m => m.state !== 'pre' && (m.id === cfg.eventId || m.state === 'in'))
+    .sort((a, b) => (b.id === cfg.eventId) - (a.id === cfg.eventId));
+  if (!list.length) return false;
+  const m = list[turn++ % list.length];
+  const teams = (await getJSON(API + cfg.league + '/summary?event=' + m.id)).boxscore?.teams || [];
+  const stat = (side, key) => teams.find(t => t.team.id === m[side].id)?.statistics?.find(s => s.name === key)?.displayValue;
+  const rows = ROWS.map(([key, label, unit]) => {
+    const h = stat('home', key), a = stat('away', key);
+    if (h === undefined || a === undefined) return '';
+    const sum = parseFloat(h) + parseFloat(a);
+    return `<div class="lbl"><b>${esc(h)}${unit}</b><span>${label}</span><b>${esc(a)}${unit}</b></div>
+      <div class="bar"><i style="width:${sum ? parseFloat(h) / sum * 100 : 50}%"></i></div>`;
+  }).join('');
+  if (!rows) return false;
+  card.innerHTML = `<div class="head"><img src="${esc(m.home.logo)}"><span>${esc(m.home.name)}</span>
+    <span class="res">${esc(m.away.score)} - ${esc(m.home.score)}</span>
+    <span>${esc(m.away.name)}</span><img src="${esc(m.away.logo)}"></div>
+    <div id="time">${m.state === 'post' ? 'انتهت' : Math.floor(m.clock / 60) + "'"}</div>${rows}`;
+  return true;
+}
+
+const native = v => window.Android && Android.visible(v);
+async function cycle() {
+  let ok = false;
+  try { ok = await new Promise(res => build().then(v => setTimeout(() => res(v), cfg.delay * 1000), () => res(false))); } catch (e) {}
+  if (!ok) { card.classList.remove('show'); native(false); return setTimeout(cycle, 20000); }
+  native(true);
+  setTimeout(() => card.classList.add('show'), 100);
+  if (cfg.stats === 'always') return setTimeout(cycle, 20000);
+  setTimeout(() => {
+    card.classList.remove('show');
+    setTimeout(() => native(false), 800);
+    setTimeout(cycle, 45000);
+  }, 12000);
+}
+native(false);
+cycle();
+</script></body></html>
